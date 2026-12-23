@@ -1,0 +1,48 @@
+# zdrgate 0.1.0 - a ZDR badge is a claim, an audit is evidence
+# synthetic fixtures (examples/): placeholder providers and audit URLs
+
+$ node dist/cli.js check examples/exposed.routes.json --today 2026-12-23
+zdrgate 0.1.0 - checked 2 route(s) in examples/exposed.routes.json (today 2026-12-23)
+[EXPOSED] assurance-below-data-class (customer-records / badge-only-provider)
+  route "customer-records" is confidential (needs verified-zdr) but provider "badge-only-provider" is standard-zdr
+  fix: Move the route to a provider at or above the required tier, or lower the data class only if the data truly allows it.
+[EXPOSED] fallback-any-downgrade (customer-records)
+  route "customer-records" (confidential) allows fallback to any provider
+  fix: Set fallback to deny or same-assurance on confidential and regulated routes.
+[EXPOSED] retention-contradiction (customer-records / badge-only-provider)
+  provider "badge-only-provider" claims ZDR but declares retentionDays=30
+  fix: Set retentionDays to 0 for ZDR providers, or remove the ZDR claim and re-tier the route.
+[EXPOSED] tee-fallback-any (customer-records / enclave-provider)
+  route "customer-records" uses TEE provider "enclave-provider" but fallback is any
+  fix: Set fallback to deny for TEE routes, or restrict the pool to TEE endpoints with same-assurance fallback.
+[REVIEW] logging-incomplete (customer-records)
+  route "customer-records" (confidential) does not log: endpoint, provider
+  fix: Enable endpoint, model and provider logging for internal and higher routes.
+[REVIEW] api-key-scope-mixing (customer-records, public-faq)
+  apiKeyScope "shared-key" serves both public and confidential/regulated routes (customer-records, public-faq)
+  fix: Split apiKeyScope by data class so confidential routes have their own key and policy.
+verdict: EXPOSED (4 exposed, 2 review, 0 suppressed)
+limits: checks the declared spec only; it does not verify provider audits or probe endpoints
+exit: 1
+
+# same gateway, weaker problem: the audit behind verified went stale
+$ node dist/cli.js check examples/review.routes.json --today 2026-12-23
+zdrgate 0.1.0 - checked 2 route(s) in examples/review.routes.json (today 2026-12-23)
+[REVIEW] logging-incomplete (internal-search)
+  route "internal-search" (internal) does not log: model
+  fix: Enable endpoint, model and provider logging for internal and higher routes.
+[REVIEW] audit-stale (source-code-review / audited-provider)
+  provider "audited-provider" audit is 144 days old (quarterly window is 92 days)
+  fix: Ask the gateway or provider for the latest audit date and summary, or downgrade the declared assurance until it lands.
+verdict: REVIEW (0 exposed, 2 review, 0 suppressed)
+limits: checks the declared spec only; it does not verify provider audits or probe endpoints
+exit: 2
+
+# confidential data on fresh audited providers, split key scopes
+$ node dist/cli.js check examples/clear.routes.json --today 2026-12-23
+zdrgate 0.1.0 - checked 2 route(s) in examples/clear.routes.json (today 2026-12-23)
+no findings: every route matches its data class proof
+verdict: CLEAR (0 exposed, 0 review, 0 suppressed)
+limits: checks the declared spec only; it does not verify provider audits or probe endpoints
+exit: 0
+

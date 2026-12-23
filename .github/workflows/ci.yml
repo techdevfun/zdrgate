@@ -1,0 +1,64 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20.x, 22.x]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run lint
+        name: lint (eslint + prettier)
+      - run: npm test
+      - run: node scripts/preflight.js
+        name: preflight (ASCII-only public content scan)
+      - name: dogfood (exposed exits 1, review exits 2, clear exits 0)
+        run: |
+          node dist/cli.js check examples/exposed.routes.json --today 2026-12-23 || test $? -eq 1
+          node dist/cli.js check examples/review.routes.json --today 2026-12-23 || test $? -eq 2
+          node dist/cli.js check examples/clear.routes.json --today 2026-12-23
+          node dist/cli.js check examples/exposed.routes.json --today 2026-12-23 --sarif /tmp/zdrgate.sarif --fail-on never
+          node -e "JSON.parse(require('fs').readFileSync('/tmp/zdrgate.sarif','utf8'))"
+          node dist/cli.js explain audit-stale
+          node dist/cli.js playbook examples/exposed.routes.json --today 2026-12-23 --fail-on never
+          node dist/cli.js diff examples/clear.routes.json --baseline examples/clear.routes.json --today 2026-12-23
+      - name: composite action smoke test (clear example)
+        id: zdrgate-clear-smoke
+        uses: ./
+        with:
+          spec: examples/clear.routes.json
+          today: "2026-12-23"
+      - name: assert clear composite verdict output
+        if: steps.zdrgate-clear-smoke.outputs.verdict != 'CLEAR'
+        run: |
+          echo "::error::expected CLEAR verdict output, got ${{ steps.zdrgate-clear-smoke.outputs.verdict }}"
+          exit 1
+      - name: composite action smoke test (exposed example must fail)
+        id: zdrgate-exposed-smoke
+        continue-on-error: true
+        uses: ./
+        with:
+          spec: examples/exposed.routes.json
+          today: "2026-12-23"
+      - name: assert exposed composite smoke failed the gate
+        if: steps.zdrgate-exposed-smoke.outcome != 'failure'
+        run: |
+          echo "::error::zdrgate composite action did not fail on examples/exposed.routes.json (outcome: ${{ steps.zdrgate-exposed-smoke.outcome }})"
+          exit 1
+      - name: secret scan (grep-based, high-confidence patterns only)
+        run: |
+          ! grep -rE -i --exclude-dir=node_modules --exclude-dir=.git --exclude=ci.yml -e 'ghp_[A-Za-z0-9]{20,}' -e 'github_pat_[A-Za-z0-9_]{20,}' -e 'AKIA[0-9A-Z]{16}' -e 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' .

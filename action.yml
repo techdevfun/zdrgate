@@ -1,0 +1,73 @@
+name: zdrgate
+description: >-
+  Gate LLM routes on data-class proof, not ZDR badges: audited vs
+  self-attested assurance, fallback downgrade, audit staleness, TEE
+  fallback and API-key scope mixing. Offline spec check, no credentials.
+author: TECHDEV
+inputs:
+  spec:
+    description: Path to the zdrgate routes JSON in your repository
+    required: false
+    default: "routes.json"
+  fail-on:
+    description: "Gate threshold: exposed, review or never"
+    required: false
+    default: "review"
+  today:
+    description: "Optional YYYY-MM-DD date for audit-staleness checks (defaults to today)"
+    required: false
+    default: ""
+  sarif:
+    description: Optional path to write a SARIF report for code scanning
+    required: false
+    default: ""
+outputs:
+  verdict:
+    description: "EXPOSED, REVIEW or CLEAR"
+    value: ${{ steps.zdrgate-gate.outputs.verdict }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+    - name: Build zdrgate from source
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        npm ci --ignore-scripts
+        npm run build
+    - name: Run zdrgate gate
+      id: zdrgate-gate
+      shell: bash
+      env:
+        ZG_SPEC: ${{ inputs.spec }}
+        ZG_FAIL_ON: ${{ inputs.fail-on }}
+        ZG_SARIF: ${{ inputs.sarif }}
+        ZG_TODAY: ${{ inputs.today }}
+      run: |
+        set -eu
+        cli="${{ github.action_path }}/dist/cli.js"
+        summary="$(mktemp)"
+        report="$(mktemp)"
+        args=(check "$ZG_SPEC" --fail-on "$ZG_FAIL_ON" --summary "$summary" --json)
+        if [ -n "$ZG_TODAY" ]; then
+          args+=(--today "$ZG_TODAY")
+        fi
+        if [ -n "$ZG_SARIF" ]; then
+          args+=(--sarif "$ZG_SARIF")
+        fi
+        set +e
+        node "$cli" "${args[@]}" > "$report"
+        code=$?
+        set -e
+        cat "$report"
+        verdict="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).verdict)" "$report")"
+        echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -s "$summary" ]; then
+          cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "$code"
+branding:
+  icon: shield
+  color: purple
